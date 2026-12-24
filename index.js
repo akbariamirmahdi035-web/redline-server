@@ -3,7 +3,7 @@ const { WebSocketServer } = require("ws");
 
 const PORT = Number(process.env.PORT || 3000);
 const SERVER_NAME = process.env.SERVER_NAME || "Redline-IR-1";
-const MAX_PLAYERS = Number(process.env.MAX_PLAYERS || 20);
+const MAX_PLAYERS = Number(process.env.MAX_PLAYERS || 50);
 const MAX_HUMANS_PER_ROOM = Number(process.env.MAX_HUMANS_PER_ROOM || 4);
 const TOTAL_NATIONS = 10;
 const LOBBY_WAIT_SEC = Number(process.env.LOBBY_WAIT_SEC || 15);
