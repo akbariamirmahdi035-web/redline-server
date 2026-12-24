@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "servers": [
+    {
+      "id": "srv-1",
+      "name": "سرور ۱ (ابری)",
+      "http": "https://redline-server-1.onrender.com",
+      "ws": "wss://redline-server-1.onrender.com",
+      "max_players": 50
+    }
+  ]
+}
