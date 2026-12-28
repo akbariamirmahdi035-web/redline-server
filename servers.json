@@ -3,14 +3,14 @@
   "servers": [
     {
       "id": "srv-1",
-      "name": "سرور ۱ (ابری)",
+      "name": "سرور ۱",
       "http": "https://redline-server-1.onrender.com",
       "ws": "wss://redline-server-1.onrender.com",
       "max_players": 50
     },
     {
       "id": "srv-2",
-      "name": "سرور ۲ (پشتیبان ابری)",
+      "name": "سرور ۲",
       "http": "https://redline-server-2.onrender.com",
       "ws": "wss://redline-server-2.onrender.com",
       "max_players": 50
