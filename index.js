@@ -9,6 +9,9 @@ const MAX_PLAYERS = Number(process.env.MAX_PLAYERS || 50);
 const MAX_HUMANS_PER_ROOM = Number(process.env.MAX_HUMANS_PER_ROOM || 4);
 const TOTAL_NATIONS = 10;
 const LOBBY_WAIT_SEC = Number(process.env.LOBBY_WAIT_SEC || 15);
+const GROQ_API_KEY = (process.env.GROQ_API_KEY || process.env.BACKUP_AI_KEY || "").trim();
+const GROQ_API_URL = (process.env.GROQ_API_URL || "https://api.groq.com/openai/v1/chat/completions").trim();
+const GROQ_MODEL = (process.env.GROQ_MODEL || "llama-3.1-8b-instant").trim();
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const MOD_STORE_PATH = path.join(__dirname, "moderation_store.json");
 const ACC_STORE_PATH = path.join(__dirname, "accounts_store.json");
@@ -104,24 +107,42 @@ function getBanStatusPayload(deviceId) {
   };
 }
 
-// === PERSIAN & FINGLISH PROFANITY NORMALIZER + AI CHECK ===
+// === PERSIAN & FINGLISH PROFANITY & DISRESPECT ENGINE + GEMINI AI ===
 const BAD_STEMS_FA = [
   "کیر", "کص", "کسکش", "کونی", "کون", "جنده", "حرومزاده", "حرامزاده",
   "مادرجنده", "مادرقهوه", "پدرسگ", "تخمی", "گوه", "گهخور", "عنتر",
   "خفهشو", "گمشو", "بیپدر", "بیشرف", "بیناموس", "دیوث", "لاشی",
   "عوضی", "اشغال", "آشغال", "کثافت", "احمق", "خاکبرسر", "ننت",
   "ننهجنده", "خوارکسده", "خارکسده", "جاکش", "قرمساق", "پفیوز",
-  "ریدم", "برین", "شاش", "بگام", "میگام", "بگا", "سگپدر", "حرومی"
+  "ریدم", "برین", "شاش", "بگام", "میگام", "بگا", "سگپدر", "حرومی",
+  "بیشعور", "عقبمونده", "خاکتوسرت", "گوربابات", "شاسکول", "شاسگول",
+  "مادرخراب", "پدرسوخته", "بیشخصیت", "بیتربیت", "بیفرهنگ", "زرنزن",
+  "دهنتوببند", "برومیر", "بروبمیر", "مرتیکه", "پستفطرت"
 ];
+
+// Exact/word-boundary personal insults (catches "خر", "خری", "گاو", "اسکل" without false-positives on "آخر" or "خرید")
+const BAD_WORDS_FA = new Set([
+  "خر", "خری", "خره", "خرا", "خرها", "گاو", "گاوی", "گاوه", "الاغ", "الاغی",
+  "حمار", "سگ", "سگی", "توله", "اسکل", "اسگل", "اوسکل", "اوسگول", "اوسکول",
+  "نفهم", "نفهمی", "خنگ", "خنگول", "دلقک", "چاقال", "انگل", "لجن", "روانی",
+  "دیوونه", "دیوانه", "مریض", "کثیف", "بیعقل", "بیادب", "بیوجود", "مفتخور",
+  "کودن", "ابله", "اوبی", "اوبنه", "خفه", "بمیر", "حیوون", "حیوان", "وحشی",
+  "بیشعوری", "اشغالی", "عوضیه", "احمقی", "بیشرفی", "لاشیه", "گدا", "پست"
+]);
 
 const BAD_STEMS_EN = [
   "fuck", "fuk", "fck", "bitch", "asshole", "shit", "dick", "pussy",
   "bastard", "whore", "slut", "motherfucker", "koskesh", "kooni",
   "jende", "madarjende", "kir", "kiri", "dayoos", "lashi", "haroomzade",
-  "bisharaf", "binamoos", "pedarsag", "tokhmi", "goh", "khafesho", "gomsho"
+  "bisharaf", "binamoos", "pedarsag", "tokhmi", "goh", "khafesho", "gomsho",
+  "bishoor", "oskol", "osgol", "nafahm", "ahmagh", "olagh", "ravani", "divoone"
 ];
 
-function normalizeFa(input) {
+const BAD_WORDS_EN = new Set([
+  "khar", "khari", "gav", "gavi", "sag", "kheng", "idiot", "stupid", "moron", "dumb", "trash", "loser"
+]);
+
+function cleanFaToken(input) {
   return String(input || "")
     .toLowerCase()
     .replace(/[\u200c\u200d\u200e\u200f\u0640\u064b-\u065f]/g, "")
@@ -129,8 +150,12 @@ function normalizeFa(input) {
     .replace(/[كک]/g, "ک")
     .replace(/[أإآ]/g, "ا")
     .replace(/ة/g, "ه")
-    .replace(/[0-9۰-۹_\-.,*!@#$%^&()+=~`|\\/:;"'<>?\[\]{}\s]+/g, "")
+    .replace(/[0-9۰-۹_\-.,*!@#$%^&()+=~`|\\/:;"'<>?\[\]{}]+/g, "")
     .replace(/(.)\1{2,}/g, "$1");
+}
+
+function normalizeFa(input) {
+  return cleanFaToken(input).replace(/\s+/g, "");
 }
 
 function normalizeEn(input) {
@@ -146,54 +171,155 @@ function normalizeEn(input) {
 }
 
 function isLocalProfane(text) {
-  const fa = normalizeFa(text);
+  const raw = String(text || "");
+  const faCompact = normalizeFa(raw);
   for (const stem of BAD_STEMS_FA) {
-    if (fa.includes(stem)) return true;
+    if (faCompact.includes(stem)) return true;
   }
-  const en = normalizeEn(text);
-  if (en.length >= 3) {
+  // Token-level check for short personal insults like "خر", "گاو", "اسکل"
+  const faTokens = raw.split(/[\s.,!?؟،؛:\-_()\[\]{}"'«»/\\]+/);
+  for (const tok of faTokens) {
+    const c = cleanFaToken(tok);
+    if (c && BAD_WORDS_FA.has(c)) return true;
+  }
+  const enCompact = normalizeEn(raw);
+  if (enCompact.length >= 3) {
     for (const stem of BAD_STEMS_EN) {
-      if (en.includes(stem)) return true;
+      if (enCompact.includes(stem)) return true;
     }
+  }
+  const enTokens = raw.toLowerCase().split(/[^a-z0-9]+/);
+  for (const tok of enTokens) {
+    const c = normalizeEn(tok);
+    if (c && BAD_WORDS_EN.has(c)) return true;
   }
   return false;
 }
 
-async function isAiProfane(text) {
-  if (!GEMINI_API_KEY) return false;
+const AI_MOD_PROMPT =
+  "You are a VERY STRICT Persian, Finglish & English chat moderator for the Redline strategy game. " +
+  "Respond ONLY with JSON {\"profane\":true} or {\"profane\":false}. " +
+  "Return true for ANY personal disrespect, insult, humiliation, swearing, profanity, slur, family/sexual insult, or calling someone animals/derogatory names (e.g. خر، گاو، الاغ، سگ، اسکل، بیشعور، نفهم، خنگ، روانی، آشغال، خفه شو، برو بمیر) even if disguised with spaces, typos, emojis, or Finglish. " +
+  "Return false ONLY for clean chat or friendly competitive game talk about gameplay (e.g. 'بازیت ضعیفه', 'میبرمت', 'باختی', 'حمله کن به شمال').\nMessage: ";
+
+let groqCooldownUntil = 0;
+let geminiCooldownUntil = 0;
+const modCache = new Map(); // normalizedText -> { profane: bool, ts: number }
+const MOD_CACHE_MAX = 300;
+const MOD_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function getModCache(key) {
+  const hit = modCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > MOD_CACHE_TTL_MS) {
+    modCache.delete(key);
+    return null;
+  }
+  return hit.profane;
+}
+
+function setModCache(key, profane) {
+  if (modCache.size >= MOD_CACHE_MAX) {
+    const oldestKey = modCache.keys().next().value;
+    if (oldestKey !== undefined) modCache.delete(oldestKey);
+  }
+  modCache.set(key, { profane, ts: Date.now() });
+}
+
+async function checkGroqAi(text) {
+  if (!GROQ_API_KEY || !GROQ_API_URL) return null;
+  if (Date.now() < groqCooldownUntil) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2400);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-    const prompt =
-      "You are a strict Persian & Finglish game chat moderator. " +
-      "Respond ONLY with JSON {\"profane\":true} or {\"profane\":false}. " +
-      "Return true if the message contains any swearing, slurs, sexual/family insults, or disguised profanity in Persian, Finglish, or English. " +
-      "Friendly game banter is false.\nMessage: " +
-      JSON.stringify(String(text || "").slice(0, 180));
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const resp = await fetch(GROQ_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${GROQ_API_KEY}`
+      },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        temperature: 0,
+        max_tokens: 20,
+        messages: [
+          { role: "system", content: AI_MOD_PROMPT },
+          { role: "user", content: String(text || "").slice(0, 180) }
+        ]
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (resp.status === 429 || resp.status >= 500) {
+      groqCooldownUntil = Date.now() + 20000;
+      return null;
+    }
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const out = data?.choices?.[0]?.message?.content || "";
+    if (/"profane"\s*:\s*true/i.test(out)) return true;
+    if (/"profane"\s*:\s*false/i.test(out)) return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
 
+async function checkGeminiAi(text) {
+  if (!GEMINI_API_KEY) return null;
+  if (Date.now() < geminiCooldownUntil) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2800);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
     const resp = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [{ parts: [{ text: AI_MOD_PROMPT + JSON.stringify(String(text || "").slice(0, 180)) }] }],
         generationConfig: { temperature: 0, maxOutputTokens: 20 }
       }),
       signal: controller.signal
     });
     clearTimeout(timer);
-    if (!resp.ok) return false;
+    if (resp.status === 429 || resp.status >= 500) {
+      geminiCooldownUntil = Date.now() + 20000;
+      return null;
+    }
+    if (!resp.ok) return null;
     const data = await resp.json();
     const out = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    return /"profane"\s*:\s*true/i.test(out);
+    if (/"profane"\s*:\s*true/i.test(out)) return true;
+    if (/"profane"\s*:\s*false/i.test(out)) return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 async function checkProfanity(text) {
+  // Layer 1: Instant local Persian/Finglish disrespect & profanity detector (0ms, zero API quota)
   if (isLocalProfane(text)) return true;
-  return await isAiProfane(text);
+
+  const cacheKey = String(text || "").trim().toLowerCase().slice(0, 160);
+  const cached = getModCache(cacheKey);
+  if (cached !== null) return cached;
+
+  // Layer 2 (PRIMARY AI): Groq fast moderator — if it decides, STOP immediately (never double-call Gemini)
+  const groqRes = await checkGroqAi(text);
+  if (groqRes !== null) {
+    setModCache(cacheKey, groqRes);
+    return groqRes;
+  }
+
+  // Layer 3 (BACKUP AI): Gemini fallback — ONLY runs if Groq failed, timed out, or hit rate limit
+  const geminiRes = await checkGeminiAi(text);
+  if (geminiRes !== null) {
+    setModCache(cacheKey, geminiRes);
+    return geminiRes;
+  }
+
+  return false;
 }
 
 // Pure time-based escalating device-ID penalty ladder (zero money/fines):
@@ -525,7 +651,8 @@ const server = http.createServer(async (req, res) => {
     rooms: rooms.size,
     chat_online: Array.from(clients.values()).filter((c) => c.inChat).length,
     leaderboard_count: getRealLeaderboard(10).length,
-    ai_moderation: Boolean(GEMINI_API_KEY),
+    ai_moderation: Boolean(GEMINI_API_KEY || BACKUP_AI_KEY),
+    ai_backup_ready: Boolean(BACKUP_AI_KEY),
     full: clients.size >= MAX_PLAYERS
   };
   res.writeHead(200);
@@ -634,11 +761,18 @@ wss.on("connection", (ws) => {
         return;
       }
 
+      if (client.chatModPending) return;
       const text = String(msg.text || "").trim().slice(0, 160);
       if (!text) return;
       client.lastChatAt = now;
+      client.chatModPending = true;
 
-      const profane = await checkProfanity(text);
+      let profane = false;
+      try {
+        profane = await checkProfanity(text);
+      } finally {
+        client.chatModPending = false;
+      }
       if (profane) {
         const penalty = applyProfanityPenalty(client.deviceId);
         if (penalty.action === "warning") {
