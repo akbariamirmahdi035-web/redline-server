@@ -27,7 +27,16 @@ let nextRoomId = 1;
 const clients = new Map(); // id -> { id, ws, name, cmdIdx, deviceId, roomId, inChat, lastChatAt, alive }
 const rooms = new Map();   // roomId -> { id, status, createdAt, countdown, mapIdx, seed, hostId, players: [] }
 const chatHistory = [];
-const MAX_CHAT_HISTORY = 40;
+const MAX_CHAT_HISTORY = 25;
+const CHAT_TTL_MS = 15 * 60 * 1000; // Auto-delete chat messages after 15 minutes
+
+function pruneChatHistory() {
+  const cutoff = Date.now() - CHAT_TTL_MS;
+  while (chatHistory.length > 0 && (chatHistory[0].ts < cutoff || chatHistory.length > MAX_CHAT_HISTORY)) {
+    chatHistory.shift();
+  }
+}
+setInterval(pruneChatHistory, 60000);
 
 // === PERSISTENT STORES (MODERATION & ACCOUNTS) ===
 function loadJsonSafe(filePath, fallback) {
@@ -61,7 +70,7 @@ function getRankTitle(totalWins, onlineWins) {
   return "سرباز";
 }
 
-function getRealLeaderboard(limit = 10) {
+function getRealLeaderboard(limit = 5) {
   // Strictly real players with onlineWins > 0 — ZERO fake/placeholder players
   return Object.values(accStore)
     .filter((a) => a && Number(a.onlineWins) > 0)
@@ -544,7 +553,7 @@ const server = http.createServer(async (req, res) => {
 
   if (urlPath === "/leaderboard" && req.method === "GET") {
     res.writeHead(200);
-    res.end(JSON.stringify({ ok: true, leaderboard: getRealLeaderboard(10) }));
+    res.end(JSON.stringify({ ok: true, leaderboard: getRealLeaderboard(5) }));
     return;
   }
 
@@ -638,7 +647,7 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       online_wins: rec.onlineWins,
       rank_title: getRankTitle(rec.totalWins, rec.onlineWins),
-      leaderboard: getRealLeaderboard(10)
+      leaderboard: getRealLeaderboard(5)
     }));
     return;
   }
@@ -650,7 +659,7 @@ const server = http.createServer(async (req, res) => {
     max_players: MAX_PLAYERS,
     rooms: rooms.size,
     chat_online: Array.from(clients.values()).filter((c) => c.inChat).length,
-    leaderboard_count: getRealLeaderboard(10).length,
+    leaderboard_count: getRealLeaderboard(5).length,
     ai_moderation: Boolean(GEMINI_API_KEY || BACKUP_AI_KEY),
     ai_backup_ready: Boolean(BACKUP_AI_KEY),
     full: clients.size >= MAX_PLAYERS
@@ -731,7 +740,7 @@ wss.on("connection", (ws) => {
       sendJson(ws, {
         type: "chat_history",
         online_count: Array.from(clients.values()).filter((c) => c.inChat).length,
-        messages: chatHistory,
+        messages: (pruneChatHistory(), chatHistory),
         ban_status: getBanStatusPayload(client.deviceId)
       });
       return;
@@ -802,9 +811,7 @@ wss.on("connection", (ws) => {
         ts: now
       };
       chatHistory.push(entry);
-      if (chatHistory.length > MAX_CHAT_HISTORY) {
-        chatHistory.shift();
-      }
+      pruneChatHistory();
       broadcastChat({
         type: "chat_msg",
         online_count: Array.from(clients.values()).filter((c) => c.inChat).length,
