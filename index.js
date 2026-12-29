@@ -180,22 +180,60 @@ function normalizeEn(input) {
 }
 
 const OBFUSCATED_PATTERNS_FA = [
-  /ک[\s._\-*+،,و]*ص/,
-  /ک[\s._\-*+،,]*ی[\s._\-*+،,]*ر/,
-  /ک[\s._\-*+،,]*و[\s._\-*+،,]*ن[\s._\-*+،,]*ی/,
-  /ج[\s._\-*+،,]*ن[\s._\-*+،,]*د[\s._\-*+،,]*ه/,
-  /گ[\s._\-*+،,]*و[\s._\-*+،,]*ه/,
-  /پ[\s._\-*+،,]*د[\s._\-*+،,]*ر[\s._\-*+،,]*س[\s._\-*+،,]*گ/,
-  /ب[\s._\-*+،,]*ی[\s._\-*+،,]*ش[\s._\-*+،,]*ع[\s._\-*+،,]*و[\s._\-*+،,]*ر/,
-  /ب[\s._\-*+،,]*ی[\s._\-*+،,]*ش[\s._\-*+،,]*ر[\s._\-*+،,]*ف/,
-  /د[\s._\-*+،,]*ی[\s._\-*+،,]*و[\s._\-*+،,]*ث/
+  /ک[\s._\-*+،,و0-9۰-۹]*[صسث]/,
+  /ک[\s._\-*+،,0-9۰-۹]*ی[\s._\-*+،,0-9۰-۹]*ر/,
+  /ک[\s._\-*+،,0-9۰-۹]*و[\s._\-*+،,0-9۰-۹]*ن[\s._\-*+،,0-9۰-۹]*ی/,
+  /ج[\s._\-*+،,0-9۰-۹]*ن[\s._\-*+،,0-9۰-۹]*د[\s._\-*+،,0-9۰-۹]*ه/,
+  /گ[\s._\-*+،,0-9۰-۹]*و[\s._\-*+،,0-9۰-۹]*ه/,
+  /پ[\s._\-*+،,0-9۰-۹]*د[\s._\-*+،,0-9۰-۹]*ر[\s._\-*+،,0-9۰-۹]*س[\s._\-*+،,0-9۰-۹]*گ/,
+  /ب[\s._\-*+،,0-9۰-۹]*ی[\s._\-*+،,0-9۰-۹]*ش[\s._\-*+،,0-9۰-۹]*ع[\s._\-*+،,0-9۰-۹]*و[\s._\-*+،,0-9۰-۹]*ر/,
+  /ب[\s._\-*+،,0-9۰-۹]*ی[\s._\-*+،,0-9۰-۹]*ش[\s._\-*+،,0-9۰-۹]*ر[\s._\-*+،,0-9۰-۹]*ف/,
+  /د[\s._\-*+،,0-9۰-۹]*ی[\s._\-*+،,0-9۰-۹]*و[\s._\-*+،,0-9۰-۹]*ث/,
+  /ح[\s._\-*+،,0-9۰-۹]*ر[\s._\-*+،,0-9۰-۹]*و[\s._\-*+،,0-9۰-۹]*م[\s._\-*+،,0-9۰-۹]*ز[\s._\-*+،,0-9۰-۹]*ا[\s._\-*+،,0-9۰-۹]*د[\s._\-*+،,0-9۰-۹]*ه/,
+  /ن[\s._\-*+،,0-9۰-۹]*ن[\s._\-*+،,0-9۰-۹]*ت/
 ];
+
+function normalizeFaPhonetic(input) {
+  return normalizeFa(input)
+    .replace(/[صث]/g, "س")
+    .replace(/ط/g, "ت")
+    .replace(/[ذضظ]/g, "ز")
+    .replace(/ح/g, "ه")
+    .replace(/ق/g, "غ");
+}
+
+const PHONETIC_BAD_STEMS_FA = [
+  "کوس", "کسکش", "کونی", "جنده", "دیوس", "لاشی", "حرومزاده", "حرامزاده",
+  "بیشعور", "بیشرف", "بیناموس", "پدرسگ", "مادرجنده", "مادرغحبه", "مادرغهوه",
+  "خفهشو", "گمشو", "تخمی", "گوه", "جاکش", "پفیوز", "غرمساغ", "قرمساق"
+].map(s => normalizeFaPhonetic(s));
+
+function isSuspiciousMessage(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return false;
+  // Detect spaced single/two-letter obfuscation tricks (e.g. "ک وص", "م و ک ص", "ب ی ش ع و ر")
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  const shortToks = tokens.filter(t => t.length <= 2).length;
+  if (tokens.length >= 2 && shortToks >= 2) return true;
+  if (tokens.length >= 2 && tokens.some(t => t.length === 1)) return true;
+  // Weird punctuation/symbols/digits embedded inside letters (e.g. "ک.ص", "ک_و_ص")
+  if (/[آ-یa-z][._\-*+،,0-9۰-۹]+[آ-یa-z]/i.test(raw)) return true;
+  // Repeated stretched characters (e.g. "کوووص", "بییییشعور")
+  if (/(.)\1{2,}/.test(raw)) return true;
+  // Finglish / Latin characters mixed in Persian chat
+  if (/[a-z]{3,}/i.test(raw)) return true;
+  return false;
+}
 
 function isLocalProfane(text) {
   const raw = String(text || "");
   const faCompact = normalizeFa(raw);
   for (const stem of BAD_STEMS_FA) {
     if (faCompact.includes(stem)) return true;
+  }
+  const faPhonetic = normalizeFaPhonetic(raw);
+  for (const pstem of PHONETIC_BAD_STEMS_FA) {
+    if (pstem.length >= 3 && faPhonetic.includes(pstem)) return true;
   }
   const faNormSpaced = raw
     .toLowerCase()
@@ -206,7 +244,6 @@ function isLocalProfane(text) {
   for (const rx of OBFUSCATED_PATTERNS_FA) {
     if (rx.test(faNormSpaced)) return true;
   }
-  // Token-level check for short personal insults like "خر", "گاو", "اسکل"
   const faTokens = raw.split(/[\s.,!?؟،؛:\-_()\[\]{}"'«»/\\]+/);
   for (const tok of faTokens) {
     const c = cleanFaToken(tok);
@@ -227,14 +264,16 @@ function isLocalProfane(text) {
 }
 
 const AI_MOD_PROMPT =
-  "You are a VERY STRICT Persian, Finglish & English chat moderator for the Redline strategy game. " +
+  "You are an ULTRA-STRICT Persian, Finglish & English chat security moderator for the Redline strategy game. " +
+  "You will receive the ORIGINAL message AND its GLUED/NO-SPACE version (letters stuck together). " +
+  "Inspect BOTH versions carefully: glue separated letters together, swap Persian homophones (ص/س/ث, ط/ت, ز/ذ/ض/ظ, ق/غ, ح/ه), remove filler letters/dots/numbers, and check if it hides ANY profanity, sexual/anatomical swear word, family insult, personal disrespect, humiliation, or derogatory animal name (e.g. کص، کس، کوص، کوس، کیر، کون، جنده، دیوث، لاشی، بیشعور، خر، گاو، سگ، اسکل، آشغال، خفه شو). " +
   "Respond ONLY with JSON {\"profane\":true} or {\"profane\":false}. " +
-  "Return true for ANY personal disrespect, insult, humiliation, swearing, profanity, slur, family/sexual insult, or calling someone animals/derogatory names (e.g. خر، گاو، الاغ، سگ، اسکل، بیشعور، نفهم، خنگ، روانی، آشغال، خفه شو، برو بمیر) even if disguised with spaces, dots, extra filler letters like ک و ص or ک ی ر, typos, emojis, split across words, or Finglish. " +
-  "Return false ONLY for clean chat or friendly competitive game talk about gameplay (e.g. 'بازیت ضعیفه', 'میبرمت', 'باختی', 'حمله کن به شمال').\nMessage: ";
+  "If there is ANY doubt that spaced/glued letters hide a Persian swear word or insult, return {\"profane\":true}. " +
+  "Return {\"profane\":false} ONLY if the message clearly has a clean, respectful meaning or normal competitive game talk (e.g. 'سلام', 'بازیت ضعیفه', 'میبرمت', 'حمله کن به شمال', 'خرید موشک').\n";
 
 let groqCooldownUntil = 0;
 let geminiCooldownUntil = 0;
-const modCache = new Map(); // normalizedText -> { profane: bool, ts: number }
+const modCache = new Map();
 const MOD_CACHE_MAX = 300;
 const MOD_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -256,12 +295,18 @@ function setModCache(key, profane) {
   modCache.set(key, { profane, ts: Date.now() });
 }
 
+function buildAiAnalysisPayload(text) {
+  const raw = String(text || "").slice(0, 180);
+  const glued = normalizeFa(raw) || raw.replace(/\s+/g, "");
+  return `ORIGINAL: ${JSON.stringify(raw)}\nGLUED_NO_SPACES: ${JSON.stringify(glued)}`;
+}
+
 async function checkGroqAi(text) {
   if (!GROQ_API_KEY || !GROQ_API_URL) return null;
   if (Date.now() < groqCooldownUntil) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 3000);
     const resp = await fetch(GROQ_API_URL, {
       method: "POST",
       headers: {
@@ -271,10 +316,10 @@ async function checkGroqAi(text) {
       body: JSON.stringify({
         model: GROQ_MODEL,
         temperature: 0,
-        max_tokens: 20,
+        max_tokens: 24,
         messages: [
           { role: "system", content: AI_MOD_PROMPT },
-          { role: "user", content: String(text || "").slice(0, 180) }
+          { role: "user", content: buildAiAnalysisPayload(text) }
         ]
       }),
       signal: controller.signal
@@ -300,14 +345,14 @@ async function checkGeminiAi(text) {
   if (Date.now() < geminiCooldownUntil) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2800);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const timer = setTimeout(() => controller.abort(), 3200);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
     const resp = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: AI_MOD_PROMPT + JSON.stringify(String(text || "").slice(0, 180)) }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 20 }
+        contents: [{ parts: [{ text: AI_MOD_PROMPT + buildAiAnalysisPayload(text) }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 24 }
       }),
       signal: controller.signal
     });
@@ -328,27 +373,40 @@ async function checkGeminiAi(text) {
 }
 
 async function checkProfanity(text) {
-  // Layer 1: Instant local Persian/Finglish disrespect & profanity detector (0ms, zero API quota)
+  // Layer 1: Instant local Persian + Phonetic + Obfuscation detector (0ms, zero API quota)
   if (isLocalProfane(text)) return true;
 
   const cacheKey = String(text || "").trim().toLowerCase().slice(0, 160);
   const cached = getModCache(cacheKey);
   if (cached !== null) return cached;
 
-  // Layer 2 (PRIMARY AI): Groq fast moderator — if it decides, STOP immediately (never double-call Gemini)
+  // Layer 2 (DUAL-AI CONSENSUS for suspicious/spaced/obfuscated messages):
+  // Run BOTH Groq (llama-3.3-70b-versatile) AND Gemini (gemini-2.5-flash) in PARALLEL!
+  // If EITHER AI flags the original or glued message as profane -> BLOCK immediately!
+  if (isSuspiciousMessage(text)) {
+    const [groqRes, geminiRes] = await Promise.all([checkGroqAi(text), checkGeminiAi(text)]);
+    if (groqRes === true || geminiRes === true) {
+      setModCache(cacheKey, true);
+      return true;
+    }
+    if (groqRes === false || geminiRes === false) {
+      setModCache(cacheKey, false);
+      return false;
+    }
+    return false;
+  }
+
+  // Standard clean-looking messages: fast Groq primary, Gemini backup only if Groq unavailable
   const groqRes = await checkGroqAi(text);
   if (groqRes !== null) {
     setModCache(cacheKey, groqRes);
     return groqRes;
   }
-
-  // Layer 3 (BACKUP AI): Gemini fallback — ONLY runs if Groq failed, timed out, or hit rate limit
   const geminiRes = await checkGeminiAi(text);
   if (geminiRes !== null) {
     setModCache(cacheKey, geminiRes);
     return geminiRes;
   }
-
   return false;
 }
 
@@ -650,8 +708,26 @@ const server = http.createServer(async (req, res) => {
     const rawUser = String(data.username || "").trim().slice(0, 20);
     const passHash = String(data.password_hash || "").trim().slice(0, 128);
     const key = rawUser.toLowerCase();
-    const rec = accStore[key];
-    if (!rec || rec.passHash !== passHash) {
+    if (!rawUser) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ ok: false, error: "نام کاربری معتبر نیست." }));
+      return;
+    }
+    let rec = accStore[key];
+    if (!rec) {
+      // Auto-create/restore account record on win (prevents lost wins after Render restarts or guest play)
+      rec = {
+        username: rawUser,
+        passHash: passHash || "guest",
+        flagIdx: Number.isInteger(data.flag_idx) ? data.flag_idx : 0,
+        onlineWins: 0,
+        totalWins: 0,
+        bestPercent: 0,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      accStore[key] = rec;
+    } else if (rec.passHash && passHash && rec.passHash !== "guest" && rec.passHash !== passHash) {
       res.writeHead(403);
       res.end(JSON.stringify({ ok: false, error: "اکانت تایید نشد." }));
       return;
