@@ -11,7 +11,7 @@ const TOTAL_NATIONS = 10;
 const LOBBY_WAIT_SEC = Number(process.env.LOBBY_WAIT_SEC || 15);
 const GROQ_API_KEY = (process.env.GROQ_API_KEY || process.env.BACKUP_AI_KEY || "").trim();
 const GROQ_API_URL = (process.env.GROQ_API_URL || "https://api.groq.com/openai/v1/chat/completions").trim();
-const GROQ_MODEL = (process.env.GROQ_MODEL || "llama-3.1-8b-instant").trim();
+const GROQ_MODEL = (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim();
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const MOD_STORE_PATH = path.join(__dirname, "moderation_store.json");
 const ACC_STORE_PATH = path.join(__dirname, "accounts_store.json");
@@ -123,7 +123,7 @@ const BAD_STEMS_FA = [
   "خفهشو", "گمشو", "بیپدر", "بیشرف", "بیناموس", "دیوث", "لاشی",
   "عوضی", "اشغال", "آشغال", "کثافت", "احمق", "خاکبرسر", "ننت",
   "ننهجنده", "خوارکسده", "خارکسده", "جاکش", "قرمساق", "پفیوز",
-  "ریدم", "برین", "شاش", "بگام", "میگام", "بگا", "سگپدر", "حرومی",
+  "شاش", "بگام", "میگام", "بگا", "سگپدر", "حرومی",
   "بیشعور", "عقبمونده", "خاکتوسرت", "گوربابات", "شاسکول", "شاسگول",
   "مادرخراب", "پدرسوخته", "بیشخصیت", "بیتربیت", "بیفرهنگ", "زرنزن",
   "دهنتوببند", "برومیر", "بروبمیر", "مرتیکه", "پستفطرت"
@@ -136,7 +136,7 @@ const BAD_WORDS_FA = new Set([
   "نفهم", "نفهمی", "خنگ", "خنگول", "دلقک", "چاقال", "انگل", "لجن", "روانی",
   "دیوونه", "دیوانه", "مریض", "کثیف", "بیعقل", "بیادب", "بیوجود", "مفتخور",
   "کودن", "ابله", "اوبی", "اوبنه", "خفه", "بمیر", "حیوون", "حیوان", "وحشی",
-  "بیشعوری", "اشغالی", "عوضیه", "احمقی", "بیشرفی", "لاشیه", "گدا", "پست"
+  "بیشعوری", "اشغالی", "عوضیه", "احمقی", "بیشرفی", "لاشیه", "گدا", "پست", "ریدم", "برین", "ریدی", "ریده"
 ]);
 
 const BAD_STEMS_EN = [
@@ -179,11 +179,32 @@ function normalizeEn(input) {
     .replace(/(.)\1{2,}/g, "$1");
 }
 
+const OBFUSCATED_PATTERNS_FA = [
+  /ک[\s._\-*+،,و]*ص/,
+  /ک[\s._\-*+،,]*ی[\s._\-*+،,]*ر/,
+  /ک[\s._\-*+،,]*و[\s._\-*+،,]*ن[\s._\-*+،,]*ی/,
+  /ج[\s._\-*+،,]*ن[\s._\-*+،,]*د[\s._\-*+،,]*ه/,
+  /گ[\s._\-*+،,]*و[\s._\-*+،,]*ه/,
+  /پ[\s._\-*+،,]*د[\s._\-*+،,]*ر[\s._\-*+،,]*س[\s._\-*+،,]*گ/,
+  /ب[\s._\-*+،,]*ی[\s._\-*+،,]*ش[\s._\-*+،,]*ع[\s._\-*+،,]*و[\s._\-*+،,]*ر/,
+  /ب[\s._\-*+،,]*ی[\s._\-*+،,]*ش[\s._\-*+،,]*ر[\s._\-*+،,]*ف/,
+  /د[\s._\-*+،,]*ی[\s._\-*+،,]*و[\s._\-*+،,]*ث/
+];
+
 function isLocalProfane(text) {
   const raw = String(text || "");
   const faCompact = normalizeFa(raw);
   for (const stem of BAD_STEMS_FA) {
     if (faCompact.includes(stem)) return true;
+  }
+  const faNormSpaced = raw
+    .toLowerCase()
+    .replace(/[\u200c\u200d\u200e\u200f\u0640\u064b-\u065f]/g, "")
+    .replace(/[يیئ]/g, "ی")
+    .replace(/[كک]/g, "ک")
+    .replace(/[أإآ]/g, "ا");
+  for (const rx of OBFUSCATED_PATTERNS_FA) {
+    if (rx.test(faNormSpaced)) return true;
   }
   // Token-level check for short personal insults like "خر", "گاو", "اسکل"
   const faTokens = raw.split(/[\s.,!?؟،؛:\-_()\[\]{}"'«»/\\]+/);
@@ -208,7 +229,7 @@ function isLocalProfane(text) {
 const AI_MOD_PROMPT =
   "You are a VERY STRICT Persian, Finglish & English chat moderator for the Redline strategy game. " +
   "Respond ONLY with JSON {\"profane\":true} or {\"profane\":false}. " +
-  "Return true for ANY personal disrespect, insult, humiliation, swearing, profanity, slur, family/sexual insult, or calling someone animals/derogatory names (e.g. خر، گاو، الاغ، سگ، اسکل، بیشعور، نفهم، خنگ، روانی، آشغال، خفه شو، برو بمیر) even if disguised with spaces, typos, emojis, or Finglish. " +
+  "Return true for ANY personal disrespect, insult, humiliation, swearing, profanity, slur, family/sexual insult, or calling someone animals/derogatory names (e.g. خر، گاو، الاغ، سگ، اسکل، بیشعور، نفهم، خنگ، روانی، آشغال، خفه شو، برو بمیر) even if disguised with spaces, dots, extra filler letters like ک و ص or ک ی ر, typos, emojis, split across words, or Finglish. " +
   "Return false ONLY for clean chat or friendly competitive game talk about gameplay (e.g. 'بازیت ضعیفه', 'میبرمت', 'باختی', 'حمله کن به شمال').\nMessage: ";
 
 let groqCooldownUntil = 0;
@@ -779,6 +800,10 @@ wss.on("connection", (ws) => {
       let profane = false;
       try {
         profane = await checkProfanity(text);
+        if (!profane && client.lastCleanMsg && (now - (client.lastCleanTs || 0) < 25000)) {
+          const combined = `${client.lastCleanMsg} ${text}`;
+          if (isLocalProfane(combined)) profane = true;
+        }
       } finally {
         client.chatModPending = false;
       }
@@ -810,6 +835,8 @@ wss.on("connection", (ws) => {
         text,
         ts: now
       };
+      client.lastCleanMsg = text;
+      client.lastCleanTs = now;
       chatHistory.push(entry);
       pruneChatHistory();
       broadcastChat({
