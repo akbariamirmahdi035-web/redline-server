@@ -11,7 +11,7 @@ const TOTAL_NATIONS = 10;
 const LOBBY_WAIT_SEC = Number(process.env.LOBBY_WAIT_SEC || 15);
 const GROQ_API_KEY = (process.env.GROQ_API_KEY || process.env.BACKUP_AI_KEY || "").trim();
 const GROQ_API_URL = (process.env.GROQ_API_URL || "https://api.groq.com/openai/v1/chat/completions").trim();
-const GROQ_MODEL = (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim();
+const GROQ_MODEL = (process.env.GROQ_MODEL || "llama-3.1-8b-instant").trim();
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const MOD_STORE_PATH = path.join(__dirname, "moderation_store.json");
 const ACC_STORE_PATH = path.join(__dirname, "accounts_store.json");
@@ -371,7 +371,7 @@ async function checkGeminiAi(text) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ parts: [{ text: AI_MOD_PROMPT_LIGHT + "\n" + buildAiAnalysisPayload(text) }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 4 }
+        generationConfig: { temperature: 0, maxOutputTokens: 12, thinkingConfig: { thinkingBudget: 0 } }
       }),
       signal: controller.signal
     });
@@ -382,7 +382,7 @@ async function checkGeminiAi(text) {
     }
     if (!resp.ok) return null;
     const data = await resp.json();
-    return parseBinaryAiReply(data?.candidates?.[0]?.content?.parts?.[0]?.text || "");
+    const gText = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join(" "); return parseBinaryAiReply(gText);
   } catch {
     return null;
   }
@@ -392,6 +392,9 @@ async function checkGeminiAi(text) {
 async function checkProfanity(text) {
   const trimmed = String(text || "").trim();
   if (QUICK_CHAT_WHITELIST.has(trimmed)) return "clean";
+  const safeShort = trimmed.toLowerCase().replace(/[!?.,،؟\s]+/g, " ").trim();
+  const SAFE_GREETINGS = new Set(["سلام","سلام دوستان","سلام بچه ها","سلام فرماندهان","درود","خوبی","خوبین","چطوری","مرسی","ممنون","دمت گرم","باشه","اوکی","ok","hi","hello","gg","بزن بریم","آماده ام","آفرین","عالی","خوش اومدی"]);
+  if (SAFE_GREETINGS.has(safeShort)) return "clean";
 
   // Layer 1: Instant local Persian + Phonetic + Obfuscation detector (0ms, zero API quota)
   if (isLocalProfane(trimmed)) return "profane";
