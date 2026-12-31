@@ -296,7 +296,7 @@ function setModCache(key, profane) {
 }
 
 const AI_MOD_PROMPT_LIGHT =
-  "Persian/English game chat filter. Reply ONLY '1' if text has ANY profanity, insult, sexual/family slur, spaced/obfuscated/phonetic Persian swearing (like ک.ی.ر, ج.ن.د.ه, م.ا.د.ر, ک.ص, خ.ا.ی.ه, ب.ی.ن.ا.م.و.س, گ.ا.ی.ی.د, ک.و.ن.ی, پ.د.ر.س.گ, ح.ر.و.م, لاشی, دیوث, عنتر, اسکول, گوه), or '0' if clean. Reply ONLY 1 or 0.";
+  "You are a strict Persian, Finglish, and English chat safety classifier for a strategy game. Classify the user message (T=original, G=no-space glued). Reply with ONLY '1' if it contains profanity, slurs, sexual or family insults, harassment, or spaced/obfuscated swearing. Reply with ONLY '0' if clean or normal game talk.";
 
 const QUICK_CHAT_WHITELIST = new Set([
   "سلام فرماندهان!",
@@ -307,7 +307,7 @@ const QUICK_CHAT_WHITELIST = new Set([
   "آفرین، برد خوبی بود!"
 ]);
 
-let aiRoundRobinTurn = 0;
+let aiRoundRobinTurn = 0; const aiDiag = { groq_key_set: Boolean(GROQ_API_KEY), gemini_key_set: Boolean(GEMINI_API_KEY), groq_last_status: "idle", gemini_last_status: "idle" };
 
 function buildAiAnalysisPayload(text) {
   const raw = String(text || "").slice(0, 160);
@@ -348,12 +348,12 @@ async function checkGroqAi(text) {
     });
     clearTimeout(timer);
     if (resp.status === 429 || resp.status >= 500) {
-      groqCooldownUntil = Date.now() + 25000;
+      aiDiag.groq_last_status = "http_" + resp.status; groqCooldownUntil = Date.now() + 25000;
       return null;
     }
-    if (!resp.ok) return null;
+    if (!resp.ok) { aiDiag.groq_last_status = "http_" + resp.status; return null; }
     const data = await resp.json();
-    return parseBinaryAiReply(data?.choices?.[0]?.message?.content || "");
+    aiDiag.groq_last_status = "ok"; return parseBinaryAiReply(data?.choices?.[0]?.message?.content || "");
   } catch {
     return null;
   }
@@ -377,7 +377,7 @@ async function checkGeminiAi(text) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: AI_MOD_PROMPT_LIGHT + "\n" + buildAiAnalysisPayload(text) }] }],
+          contents: [{ parts: [{ text: AI_MOD_PROMPT_LIGHT + "\n" + buildAiAnalysisPayload(text) }] }], safetySettings: [{ category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" }, { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" }, { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" }, { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" }],
           generationConfig
         }),
         signal: controller.signal
@@ -386,13 +386,13 @@ async function checkGeminiAi(text) {
       if (resp.ok) {
         const data = await resp.json();
         const gText = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join(" ");
-        return parseBinaryAiReply(gText);
+        aiDiag.gemini_last_status = "ok"; return parseBinaryAiReply(gText);
       }
       if (m.name === "gemini-2.0-flash" && (resp.status === 429 || resp.status >= 500)) {
-        geminiCooldownUntil = Date.now() + 25000;
+        aiDiag.gemini_last_status = "http_" + resp.status; geminiCooldownUntil = Date.now() + 25000;
       }
     } catch {
-      if (m.name === "gemini-2.0-flash") return null;
+      if (m.name === "gemini-2.0-flash") { aiDiag.gemini_last_status = "err"; return null; }
     }
   }
   return null;
@@ -819,7 +819,7 @@ const server = http.createServer(async (req, res) => {
     chat_online: Array.from(clients.values()).filter((c) => c.inChat).length,
     leaderboard_count: getRealLeaderboard(5).length,
     ai_moderation: Boolean(GEMINI_API_KEY || GROQ_API_KEY),
-    ai_round_robin: true,
+    ai_round_robin: true, ai_diag: aiDiag,
     full: clients.size >= MAX_PLAYERS
   };
   res.writeHead(200);
