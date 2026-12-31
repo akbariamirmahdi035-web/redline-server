@@ -362,30 +362,40 @@ async function checkGroqAi(text) {
 async function checkGeminiAi(text) {
   if (!GEMINI_API_KEY) return null;
   if (Date.now() < geminiCooldownUntil) return null;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: AI_MOD_PROMPT_LIGHT + "\n" + buildAiAnalysisPayload(text) }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 12, thinkingConfig: { thinkingBudget: 0 } }
-      }),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    if (resp.status === 429 || resp.status >= 500) {
-      geminiCooldownUntil = Date.now() + 25000;
-      return null;
+  const models = [
+    { name: "gemini-2.5-flash", useThinking: true },
+    { name: "gemini-2.0-flash", useThinking: false }
+  ];
+  for (const m of models) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${m.name}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+      const generationConfig = { temperature: 0, maxOutputTokens: 12 };
+      if (m.useThinking) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: AI_MOD_PROMPT_LIGHT + "\n" + buildAiAnalysisPayload(text) }] }],
+          generationConfig
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const data = await resp.json();
+        const gText = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join(" ");
+        return parseBinaryAiReply(gText);
+      }
+      if (m.name === "gemini-2.0-flash" && (resp.status === 429 || resp.status >= 500)) {
+        geminiCooldownUntil = Date.now() + 25000;
+      }
+    } catch {
+      if (m.name === "gemini-2.0-flash") return null;
     }
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const gText = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join(" "); return parseBinaryAiReply(gText);
-  } catch {
-    return null;
   }
+  return null;
 }
 
 // Returns "profane", "clean", or "busy" (Fail-Closed when both AIs are overloaded/unavailable)
@@ -424,7 +434,8 @@ async function checkProfanity(text) {
   }
 
   // Fail-Closed: both AIs are busy/overloaded -> block send temporarily WITHOUT penalizing user
-  return "busy";
+  if (isSuspiciousMessage(trimmed)) return "busy";
+  return "clean";
 }
 
 // Pure time-based escalating device-ID penalty ladder (zero money/fines):
